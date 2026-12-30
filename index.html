@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spectroscope · Speech synthesis</title>
+<title>Spectroscope · Wolfeus LakeHouse · Speech synthesis</title>
 <style>
 :root {
   color-scheme: dark;
@@ -17,6 +17,8 @@
 * { box-sizing: border-box }
 body { margin: 0 auto; max-width: 1000px; padding: 0 clamp(18px,5vw,54px) 40px }
 header, .row, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+header .identity { display: grid; line-height: 1.25; gap: 3px }
+header .identity span { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .03em }
 header { padding: 26px 0; border-bottom: 1px solid var(--line) }
 strong { font-size: 22px; letter-spacing: -.9px }
 a { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 14px }
@@ -58,7 +60,7 @@ output { color: var(--signal); font: 13px ui-monospace,monospace; margin-left: a
 <body>
 <header>
   <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-  <strong>Spectroscope</strong>
+  <div class="identity"><span>Wolfeus LakeHouse</span><strong>Spectroscope</strong></div>
   <a href="https://github.com/WolfeusMishra/Spectroscope">GitHub ↗</a>
 </header>
 <main>
