@@ -194,12 +194,14 @@ function finish(label, message) {
 }
 function playNeural() {
   const player = new Audio();
+  let timeout;
   current = player;
   status('Preparing voice');
   detail.textContent = worker ? 'Preparing speech…' : 'Loading Kokoro. The first download may take a minute.';
   refresh();
   const fail = message => {
     if (current !== player) return;
+    clearTimeout(timeout);
     worker?.terminate();
     worker = null;
     finish('Playback failed', message);
@@ -225,6 +227,11 @@ function playNeural() {
     return;
   }
   const unavailable = 'Could not load the neural voice. Check your connection or select a browser voice.';
+  const watchProgress = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => fail('Kokoro stalled. Try opening Spectroscope directly in Chrome or select a browser voice.'), 90000);
+  };
+  watchProgress();
   try {
     worker ??= new Worker('./neural.js', { type: 'module' });
     worker.onerror = () => fail(unavailable);
@@ -233,8 +240,10 @@ function playNeural() {
       if (data.error) {
         fail(unavailable + ' ' + data.error);
       } else if (data.progress) {
+        watchProgress();
         detail.textContent = data.progress;
       } else {
+        clearTimeout(timeout);
         wavUrl = URL.createObjectURL(data.wav);
         play();
       }
