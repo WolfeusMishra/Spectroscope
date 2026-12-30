@@ -73,12 +73,19 @@ output { color: var(--signal); font: 13px ui-monospace,monospace; margin-left: a
     <textarea id="text" dir="auto" maxlength="2000" placeholder="Enter text to speak">Hello, I’m Lyra. What would you like to talk about today?</textarea>
     <div class="row settings">
       <label>Voice
-        <select id="voice"><option value="">Browser default</option></select>
+        <select id="voice">
+          <optgroup label="Kokoro · Neural English">
+            <option value="af_heart">Lyra · Heart (US)</option>
+            <option value="af_bella">Bella (US)</option>
+            <option value="bf_emma">Emma (UK)</option>
+          </optgroup>
+          <optgroup label="Browser voices" id="browserVoices"></optgroup>
+        </select>
       </label>
       <label><span>Speed <output id="speed">1.0×</output></span>
         <input id="rate" type="range" min="0.5" max="2" value="1" step="0.1">
       </label>
-      <label><span>Pitch <output id="tone">1.0</output></span>
+      <label id="pitchControl"><span>Pitch <output id="tone">1.0</output></span>
         <input id="pitch" type="range" min="0.5" max="1.5" value="1" step="0.1">
       </label>
     </div>
@@ -86,12 +93,13 @@ output { color: var(--signal); font: 13px ui-monospace,monospace; margin-left: a
       <button class="primary" id="speak">Speak</button>
       <button id="pause" disabled>Pause</button>
       <button id="stop" disabled>Stop</button>
+      <button id="download" disabled>Save WAV</button>
       <output id="count"></output>
     </div>
     <p id="detail" role="status"></p>
   </div>
 </section>
-<footer>Voice availability and word timing depend on your browser. Remote voices may send your text to a speech service.</footer>
+<footer>Kokoro runs on your device. The first use downloads a 92 MB model plus voice and runtime files. Browser voices may send text to a speech service.</footer>
 </main>
 <script type="module">
 const element = id => document.getElementById(id);
@@ -143,26 +151,39 @@ const stop = element('stop');
 let voices = [];
 let current = null;
 let paused = false;
+let worker;
+let wavUrl;
+const download = element('download');
+const neural = () => voice.selectedOptions[0]?.parentElement.id !== 'browserVoices';
+function clearAudio() {
+  if (wavUrl) URL.revokeObjectURL(wavUrl);
+  wavUrl = null;
+  refresh();
+}
 
 function refresh() {
   element('count').textContent = text.value.length + ' / 2000';
   element('speed').textContent = Number(rate.value).toFixed(1) + '×';
   element('tone').textContent = Number(pitch.value).toFixed(1);
-  speak.disabled = !engine || !window.SpeechSynthesisUtterance || !!current || !text.value.trim();
+  speak.disabled = !!current || !text.value.trim();
+  element('pitchControl').style.display = neural() ? 'none' : '';
+  download.disabled = !wavUrl || !!current;
   text.readOnly = voice.disabled = pitch.disabled = rate.disabled = !!current;
   stop.disabled = !current;
-  pause.disabled = !current || state.textContent === 'Starting';
+  pause.disabled = !current || !['Speaking', 'Paused'].includes(state.textContent);
   pause.textContent = paused ? 'Resume' : 'Pause';
 }
 function loadVoices() {
   const selected = voice.value;
   voices = engine.getVoices().sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
-  voice.replaceChildren(new Option('Browser default', ''));
+  const group = element('browserVoices');
+  group.replaceChildren(new Option('Browser default', ''));
   for (const item of voices) {
     const label = item.name + ' · ' + item.lang + (item.localService ? ' · Local' : ' · Remote');
-    voice.add(new Option(label, item.voiceURI));
+    group.append(new Option(label, item.voiceURI));
   }
-  if (voices.some(item => item.voiceURI === selected)) voice.value = selected;
+  if (Array.from(voice.options).some(item => item.value === selected)) voice.value = selected;
+  refresh();
 }
 function finish(label, message) {
   current = null;
@@ -171,8 +192,68 @@ function finish(label, message) {
   detail.textContent = message;
   refresh();
 }
+function playNeural() {
+  const player = new Audio();
+  current = player;
+  status('Preparing voice');
+  detail.textContent = worker ? 'Preparing speech…' : 'Loading Kokoro. The first download may take a minute.';
+  refresh();
+  const fail = message => {
+    if (current !== player) return;
+    worker?.terminate();
+    worker = null;
+    finish('Playback failed', message);
+  };
+  const play = () => {
+    player.src = wavUrl;
+    player.onplaying = () => {
+      if (current !== player) return;
+      status('Speaking', true);
+      detail.textContent = 'Playing locally · ' + player.duration.toFixed(1) + ' seconds';
+      refresh();
+    };
+    player.onended = () => {
+      if (current === player) finish('Ready', 'Playback complete. Save the WAV or replay it.');
+    };
+    player.onerror = () => fail('Could not play the generated audio.');
+    player.play().catch(() => {
+      if (current === player) finish('Ready', 'Audio is ready. Press Speak to play it.');
+    });
+  };
+  if (wavUrl) {
+    play();
+    return;
+  }
+  const unavailable = 'Could not load the neural voice. Check your connection or select a browser voice.';
+  try {
+    worker ??= new Worker('./neural.js', { type: 'module' });
+    worker.onerror = () => fail(unavailable);
+    worker.onmessage = ({ data }) => {
+      if (current !== player) return;
+      if (data.error) {
+        fail(unavailable + ' ' + data.error);
+      } else if (data.progress) {
+        detail.textContent = data.progress;
+      } else {
+        wavUrl = URL.createObjectURL(data.wav);
+        play();
+      }
+    };
+    worker.postMessage({ text: text.value.trim(), voice: voice.value, speed: Number(rate.value) });
+  } catch {
+    fail(unavailable);
+  }
+}
+download.onclick = () => {
+  if (!wavUrl) return;
+  const link = document.createElement('a');
+  link.download = 'Spectroscope-' + voice.value + '.wav';
+  link.href = wavUrl;
+  link.click();
+};
 speak.onclick = () => {
   if (speak.disabled) return;
+  if (neural()) return playNeural();
   const utterance = new SpeechSynthesisUtterance(text.value.trim());
   current = utterance;
   const chosen = voices.find(item => item.voiceURI === voice.value);
@@ -225,26 +306,36 @@ speak.onclick = () => {
 pause.onclick = () => {
   if (!current) return;
   paused = !paused;
-  if (paused) engine.pause();
+  if (neural()) {
+    if (paused) current.pause();
+    else current.play().catch(() => finish('Ready', 'Press Speak to replay.'));
+  } else if (paused) engine.pause();
   else engine.resume();
   status(paused ? 'Paused' : 'Speaking', !paused);
   refresh();
 };
 stop.onclick = () => {
   if (!current) return;
+  if (neural()) {
+    current.pause();
+    if (!wavUrl) {
+      worker?.terminate();
+      worker = null;
+    }
+    finish('Ready', 'Playback stopped.');
+    return;
+  }
   const wasPaused = paused;
   finish('Ready', 'Playback stopped.');
   engine.cancel();
   if (wasPaused) engine.resume();
 };
-text.oninput = pitch.oninput = rate.oninput = refresh;
+text.oninput = rate.oninput = voice.onchange = clearAudio;
+pitch.oninput = refresh;
+window.addEventListener('pagehide', () => stop.click());
 if (engine && window.SpeechSynthesisUtterance) {
   loadVoices();
   engine.addEventListener('voiceschanged', loadVoices);
-  window.addEventListener('pagehide', () => stop.click());
-} else {
-  status('Speech unavailable');
-  detail.textContent = 'Try a browser with speech synthesis support.';
 }
 refresh();
 </script>
