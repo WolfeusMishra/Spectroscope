@@ -182,15 +182,20 @@ speak.onclick = () => {
   }
   utterance.rate = Number(rate.value);
   utterance.pitch = Number(pitch.value);
+  let startedAt = 0;
+  let pausedAt = 0;
   utterance.onstart = () => {
     if (current !== utterance) return;
+    startedAt = performance.now();
     status('Speaking', true);
     detail.textContent = 'Playing speech…';
     refresh();
   };
   utterance.onboundary = event => {
     if (current !== utterance || event.name !== 'word') return;
-    const { charIndex, charLength, elapsedTime } = event;
+    const { charIndex, charLength } = event;
+    // Measure playback locally because some voices report elapsedTime in milliseconds.
+    const elapsedTime = ((pausedAt || performance.now()) - startedAt) / 1000;
     const word = utterance.text.slice(charIndex).split(/\s/u)[0];
     detail.textContent = elapsedTime.toFixed(2) + ' s · ' + word;
     text.dispatchEvent(new CustomEvent('spectroscope:word', {
@@ -202,6 +207,11 @@ speak.onclick = () => {
   };
   utterance.onerror = event => {
     if (current === utterance) finish('Playback failed', 'Try another voice. Browser response: ' + event.error);
+  };
+  utterance.onpause = () => { pausedAt = performance.now(); };
+  utterance.onresume = () => {
+    if (pausedAt) startedAt += performance.now() - pausedAt;
+    pausedAt = 0;
   };
   status('Starting');
   detail.textContent = '';
