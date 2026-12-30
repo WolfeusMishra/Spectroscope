@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spectroscope · Speech synthesis</title>
+<style>
+:root {
+  color-scheme: dark;
+  --signal: #ffb680;
+  --line: #293139;
+  --muted: #a6b1bc;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #f0f4f7;
+  background: #0a0e12;
+}
+* { box-sizing: border-box }
+body { margin: 0 auto; max-width: 1000px; padding: 0 clamp(18px,5vw,54px) 40px }
+header, .row, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+header { padding: 26px 0; border-bottom: 1px solid var(--line) }
+strong { font-size: 22px; letter-spacing: -.9px }
+a { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 14px }
+a:hover { color: white }
+.mark { display: flex; gap: 3px; align-items: center; height: 28px }
+.mark i { width: 4px; background: var(--signal); border-radius: 5px; height: 33% }
+.mark i:nth-child(2), .mark i:nth-child(4) { height: 68% }
+.mark i:nth-child(3) { height: 100% }
+h1 { font-size: clamp(30px,5vw,46px); letter-spacing: -.045em; font-weight: 550; margin: 36px 0 22px }
+.panel { border: 1px solid var(--line); background: #11171d; border-radius: 18px; overflow: hidden }
+.scope { position: relative; background: #0d1217; border-bottom: 1px solid var(--line) }
+canvas { width: 100%; height: 152px; display: block }
+#state { position: absolute; top: 16px; left: 22px; color: var(--signal); font: 13px ui-monospace,monospace }
+#state::before { content: '●'; margin-right: 8px }
+.controls { padding: clamp(16px,3vw,26px) }
+label { display: grid; gap: 7px; font-size: 14px; color: var(--muted); flex: 1 1 150px }
+select, button, textarea { font: inherit; color: inherit; border: 1px solid #39434d; border-radius: 10px; background: #192129; padding: 10px 14px; min-width: 0 }
+button, select, input { cursor: pointer }
+button { font-size: 15px; font-weight: 550; min-height: 46px }
+button:hover:enabled { filter: brightness(1.18) }
+button:disabled { opacity: .45; cursor: default }
+.primary { background: var(--signal); color: #091016; border-color: transparent; min-width: 132px }
+textarea { display: block; width: 100%; background: #0b1015; font-size: 18px; line-height: 1.6; padding: 16px; min-height: 168px; resize: vertical; margin: 8px 0 18px }
+input { width: 100%; accent-color: var(--signal); height: 27px; margin: 0 }
+footer, #detail { font-size: 14px; color: var(--muted); margin-top: 18px }
+#detail { margin: 10px 0 0; overflow-wrap: anywhere }
+.settings { margin: 0 0 22px; gap: 20px }
+.actions { align-items: end }
+output { color: var(--signal); font: 13px ui-monospace,monospace; margin-left: auto }
+@media(max-width:560px) {
+  header { padding: 18px 0 }
+  h1 { margin: 24px 0 16px }
+  canvas { height: 118px }
+  .actions button { flex-grow: 1 }
+  output { width: 100% }
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+  <strong>Spectroscope</strong>
+  <a href="https://github.com/WolfeusMishra/Spectroscope">GitHub ↗</a>
+</header>
+<main>
+<h1>Speech synthesis</h1>
+<section class="panel">
+  <div class="scope">
+    <canvas aria-hidden="true"></canvas>
+    <span id="state" role="status">Ready</span>
+  </div>
+  <div class="controls">
+    <label for="text">Text to speak</label>
+    <textarea id="text" dir="auto" maxlength="2000" placeholder="Enter text to speak">Hello, I’m Lyra. What would you like to talk about today?</textarea>
+    <div class="row settings">
+      <label>Voice
+        <select id="voice"><option value="">Browser default</option></select>
+      </label>
+      <label><span>Speed <output id="speed">1.0×</output></span>
+        <input id="rate" type="range" min="0.5" max="2" value="1" step="0.1">
+      </label>
+      <label><span>Pitch <output id="tone">1.0</output></span>
+        <input id="pitch" type="range" min="0.5" max="1.5" value="1" step="0.1">
+      </label>
+    </div>
+    <div class="row actions">
+      <button class="primary" id="speak">Speak</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="stop" disabled>Stop</button>
+      <output id="count"></output>
+    </div>
+    <p id="detail" role="status"></p>
+  </div>
+</section>
+<footer>Voice availability and word timing depend on your browser. Remote voices may send your text to a speech service.</footer>
+</main>
+<script type="module">
+const element = id => document.getElementById(id);
+const text = element('text');
+const state = element('state');
+const detail = element('detail');
+const canvas = document.querySelector('canvas');
+const context = canvas.getContext('2d');
+const color = getComputedStyle(canvas).getPropertyValue('--signal');
+let active = false;
+let frame;
+function draw(time = 0) {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+  }
+  context.setTransform(scale, 0, 0, scale, 0, 0);
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = color;
+  for (let x = 12; x < width - 10; x += 5) {
+    const position = x / width;
+    const phase = position * 27 + (active ? time / 200 : 0);
+    const envelope = Math.sin(Math.PI * position);
+    const amplitude = (0.55 + 0.45 * Math.cos(phase)) * Math.abs(Math.sin(phase * 3.6));
+    const bar = 3 + envelope * amplitude * height * (active ? 0.55 : 0.32);
+    context.globalAlpha = 0.4 + envelope * 0.6;
+    context.fillRect(x, height * 0.58 - bar / 2, 2, bar);
+  }
+  if (active) frame = requestAnimationFrame(draw);
+}
+function status(label, moving = false) {
+  state.textContent = label;
+  active = moving;
+  cancelAnimationFrame(frame);
+  draw();
+}
+window.addEventListener('resize', () => status(state.textContent, active));
+status('Ready');
+const engine = window.speechSynthesis;
+const voice = element('voice');
+const rate = element('rate');
+const pitch = element('pitch');
+const speak = element('speak');
+const pause = element('pause');
+const stop = element('stop');
+let voices = [];
+let current = null;
+let paused = false;
+
+function refresh() {
+  element('count').textContent = text.value.length + ' / 2000';
+  element('speed').textContent = Number(rate.value).toFixed(1) + '×';
+  element('tone').textContent = Number(pitch.value).toFixed(1);
+  speak.disabled = !engine || !window.SpeechSynthesisUtterance || !!current || !text.value.trim();
+  text.readOnly = voice.disabled = pitch.disabled = rate.disabled = !!current;
+  stop.disabled = !current;
+  pause.disabled = !current || state.textContent === 'Starting';
+  pause.textContent = paused ? 'Resume' : 'Pause';
+}
+function loadVoices() {
+  const selected = voice.value;
+  voices = engine.getVoices().sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
+  voice.replaceChildren(new Option('Browser default', ''));
+  for (const item of voices) {
+    const label = item.name + ' · ' + item.lang + (item.localService ? ' · Local' : ' · Remote');
+    voice.add(new Option(label, item.voiceURI));
+  }
+  if (voices.some(item => item.voiceURI === selected)) voice.value = selected;
+}
+function finish(label, message) {
+  current = null;
+  paused = false;
+  status(label);
+  detail.textContent = message;
+  refresh();
+}
+speak.onclick = () => {
+  if (speak.disabled) return;
+  const utterance = new SpeechSynthesisUtterance(text.value.trim());
+  current = utterance;
+  const chosen = voices.find(item => item.voiceURI === voice.value);
+  if (chosen) {
+    utterance.voice = chosen;
+    utterance.lang = chosen.lang;
+  }
+  utterance.rate = Number(rate.value);
+  utterance.pitch = Number(pitch.value);
+  utterance.onstart = () => {
+    if (current !== utterance) return;
+    status('Speaking', true);
+    detail.textContent = 'Playing speech…';
+    refresh();
+  };
+  utterance.onboundary = event => {
+    if (current !== utterance || event.name !== 'word') return;
+    const { charIndex, charLength, elapsedTime } = event;
+    const word = utterance.text.slice(charIndex).split(/\s/u)[0];
+    detail.textContent = elapsedTime.toFixed(2) + ' s · ' + word;
+    text.dispatchEvent(new CustomEvent('spectroscope:word', {
+      bubbles: true, detail: { charIndex, charLength, elapsedTime, word }
+    }));
+  };
+  utterance.onend = () => {
+    if (current === utterance) finish('Ready', 'Playback complete.');
+  };
+  utterance.onerror = event => {
+    if (current === utterance) finish('Playback failed', 'Try another voice. Browser response: ' + event.error);
+  };
+  status('Starting');
+  detail.textContent = '';
+  refresh();
+  try {
+    engine.speak(utterance);
+  } catch {
+    finish('Playback failed', 'Check your browser’s speech settings.');
+  }
+};
+pause.onclick = () => {
+  if (!current) return;
+  paused = !paused;
+  if (paused) engine.pause();
+  else engine.resume();
+  status(paused ? 'Paused' : 'Speaking', !paused);
+  refresh();
+};
+stop.onclick = () => {
+  if (!current) return;
+  const wasPaused = paused;
+  finish('Ready', 'Playback stopped.');
+  engine.cancel();
+  if (wasPaused) engine.resume();
+};
+text.oninput = pitch.oninput = rate.oninput = refresh;
+if (engine && window.SpeechSynthesisUtterance) {
+  loadVoices();
+  engine.addEventListener('voiceschanged', loadVoices);
+  window.addEventListener('pagehide', () => stop.click());
+} else {
+  status('Speech unavailable');
+  detail.textContent = 'Try a browser with speech synthesis support.';
+}
+refresh();
+</script>
+</body>
+</html>
