@@ -50,10 +50,20 @@ function encodeWav(chunks, rate) {
 self.onmessage = async ({ data: { text, voice, speed } }) => {
   try {
     if (!model) {
+      postMessage({ progress: 'Loading the Kokoro runtime…' });
       const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
+      postMessage({ progress: 'Connecting to the model host…' });
       model = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
         dtype: 'q8',
-        device: 'wasm'
+        device: 'wasm',
+        progress_callback: event => {
+          if (event.status === 'progress' && event.file.endsWith('.onnx')) {
+            postMessage({ progress: 'Downloading Kokoro · ' + Math.round(event.progress) + '%' });
+          }
+          if (event.status === 'done' && event.file.endsWith('.onnx')) {
+            postMessage({ progress: 'Initializing the speech model…' });
+          }
+        }
       });
     }
     const parts = splitText(text);
